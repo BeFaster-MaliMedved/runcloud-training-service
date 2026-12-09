@@ -12,6 +12,8 @@ dependencies = [
     "sqlalchemy~=2.1.10",
     "alembic~=1.20.1",
     "psycopg[binary]~=3.3.10",
+    "pyjwt[crypto]~=2.15.1",
+    "httpx~=0.29.0",
 ]
 
 [dependency-groups]
@@ -27,6 +29,8 @@ package = false
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+# Synchronized copy, linted at its source (runcloud-infrastructure/auth).
+extend-exclude = ["runcloud_auth"]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]

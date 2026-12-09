@@ -3,7 +3,7 @@
 The **Training Plan Service** of [RunCloud – AI Running Coach](https://github.com/BeFaster-MaliMedved/runcloud-infrastructure):
 Race goals, AI-generated training plans, workout calendar, plan versions (event sourcing and CQRS) and validation of proposed changes.
 
-> **Status: Milestone 1 (foundation).** The service starts, exposes health and OpenAPI endpoints,
+> **Status: Milestone 2 (authentication).** The service starts, exposes health and OpenAPI endpoints,
 > and owns its own database schema. Business functionality arrives in later milestones.
 
 ## Tech
@@ -18,12 +18,32 @@ Python 3.12 · FastAPI · Uvicorn · Pydantic v2 · SQLAlchemy 2 · Alembic · p
 | GET | `/health/live` | Liveness: process is running (no dependency checks) |
 | GET | `/health/ready` | Readiness: `200` if PostgreSQL is reachable, otherwise `503` |
 | GET | `/docs` | OpenAPI UI (`/openapi.json` for the schema) |
+| GET | `/v1/auth/whoami` | **Authenticated.** The caller's identity as verified by this service |
 
 Through the Kong gateway, every path is prefixed with **`/api/training`**
 (e.g. `http://localhost:8000/api/training/health/ready`).
 
 Errors use one JSON shape: `{"error": {"code", "message", "request_id", "details"?}}`.
 Every response carries an `X-Request-ID` header (taken from the request if present).
+
+## Authentication
+
+Every endpoint except `/`, `/health/*` and the OpenAPI docs requires an access token issued by
+Microsoft Entra External ID (`Authorization: Bearer <token>`). Tokens are validated in this
+service with the shared `runcloud_auth` package: RS256 signature against the tenant's JWKS
+(cached, key rotation handled), issuer from the tenant's OpenID Connect metadata, audience,
+expiry/not-before, tenant (`tid`) and the `RunCloud.Access` delegated scope. The caller's
+identity is `tid` + `oid` from the verified token, never from request bodies or headers.
+
+| Status | Meaning |
+|---|---|
+| `401` | Missing, malformed, expired or otherwise invalid token (`WWW-Authenticate: Bearer error="invalid_token"`) |
+| `403` | Valid token without the required scope (`error="insufficient_scope"`) |
+| `503` | Signing keys unavailable (identity provider unreachable and no cached keys) |
+
+`runcloud_auth/` is a **synchronized copy**: edit it only in
+`runcloud-infrastructure/auth` and run `scripts/sync-auth.sh` there. Tests use a test-only
+identity provider (`runcloud_auth.testing`) with in-memory keys; no Microsoft account is needed.
 
 ## Database
 
@@ -45,6 +65,12 @@ values stop the service at startup with a message naming each variable.
 | `LOG_LEVEL` | no | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
 | `DB_CONNECT_TIMEOUT_SECONDS` | no | `3` | Connection timeout used by readiness checks |
 | `UVICORN_ROOT_PATH` | no | empty | Read by Uvicorn: the gateway prefix (`/api/training` in Compose), so `/docs` and OpenAPI links work behind Kong |
+| `AUTH_TENANT_ID` | yes | – | Directory (tenant) ID of the Entra External ID tenant (`tid` claim) |
+| `AUTH_OIDC_METADATA_URL` | yes | – | Tenant OpenID Connect metadata URL (HTTPS; HTTP only with `APP_ENV=test`) |
+| `AUTH_AUDIENCE` | yes | – | Accepted `aud` value(s), comma-separated: the RunCloud API application (client) ID |
+| `AUTH_REQUIRED_SCOPES` | no | `RunCloud.Access` | Delegated scope(s) every authenticated request must carry |
+| `AUTH_JWKS_CACHE_SECONDS` | no | `3600` | Signing-key cache lifetime |
+| `AUTH_HTTP_TIMEOUT_SECONDS` | no | `5` | Timeout for metadata/JWKS requests |
 | `RUN_MIGRATIONS` | no | `false` | Container only: run `alembic upgrade head` before starting |
 
 ## Development

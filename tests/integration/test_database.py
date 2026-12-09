@@ -12,8 +12,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
 
 from alembic import command
-from app.core.config import Settings
 from app.main import create_app
+from runcloud_auth.testing import TestIdentityProvider
+from tests.conftest import SettingsFactory
 
 pytestmark = pytest.mark.integration
 
@@ -64,9 +65,11 @@ def test_migrations_are_reversible(
     engine.dispose()
 
 
-def test_readiness_succeeds_with_reachable_database(database_url: str) -> None:
-    settings = Settings(_env_file=None, database_url=database_url, app_env="test")  # type: ignore[call-arg]
-    with TestClient(create_app(settings)) as client:
+def test_readiness_succeeds_with_reachable_database(
+    database_url: str, make_settings: SettingsFactory, idp: TestIdentityProvider
+) -> None:
+    app = create_app(make_settings(database_url=database_url), auth_transport=idp.transport())
+    with TestClient(app) as client:
         response = client.get("/health/ready")
 
     assert response.status_code == 200

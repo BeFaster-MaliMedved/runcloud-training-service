@@ -24,3 +24,10 @@ class ErrorBody(BaseModel):
 
 class ErrorResponse(BaseModel):
     error: ErrorBody
+
+
+class AuthenticatedIdentity(BaseModel):
+    user_key: str
+    tenant_id: str
+    object_id: str
+    scopes: list[str]
