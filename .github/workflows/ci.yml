@@ -33,7 +33,7 @@ jobs:
       TEST_DATABASE_URL: postgresql+psycopg://training_app:ci-only-password@localhost:5432/training_db
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.13"
       - name: Install dependencies
