@@ -94,6 +94,11 @@ class Settings(BaseSettings):
     internal_coach_token: SecretStr | None = Field(
         default=None, min_length=32, description="Never commit it."
     )
+    # Shared secret of the Progress Service for /internal/v1/progress (read-only plan snapshots
+    # for analytics backfill and rebuild). Unset: those endpoints answer 503.
+    internal_progress_token: SecretStr | None = Field(
+        default=None, min_length=32, description="Never commit it."
+    )
 
     worker_poll_seconds: float = Field(default=1.0, gt=0, le=60)
     outbox_batch_size: int = Field(default=100, ge=1, le=1000)

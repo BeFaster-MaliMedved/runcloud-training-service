@@ -11,7 +11,17 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI
 
-from app.api.routes import auth, generation, health, internal, matches, plans, races, root
+from app.api.routes import (
+    auth,
+    generation,
+    health,
+    internal,
+    internal_progress,
+    matches,
+    plans,
+    races,
+    root,
+)
 from app.api.schemas import ErrorResponse
 from app.core.config import SERVICE_TITLE, SERVICE_VERSION, Settings, get_settings
 from app.core.errors import register_exception_handlers
@@ -74,4 +84,5 @@ def create_app(
     app.include_router(plans.router)
     app.include_router(matches.router)
     app.include_router(internal.router)
+    app.include_router(internal_progress.router)
     return app
