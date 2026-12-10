@@ -405,7 +405,8 @@ def _run_owned(
     job.provider, job.model = provider.name, provider.model
     session.commit()
 
-    messages = initial_messages(context, rules)
+    initial = initial_messages(context, rules)
+    messages = initial
     repairs = 0
     while True:
         started = time.monotonic()
@@ -487,7 +488,7 @@ def _run_owned(
             repairs += 1
             job.status = "running"
             session.commit()
-            messages = repair_messages(messages, result.text, [e.message for e in errors])
+            messages = repair_messages(initial, [e.message for e in errors])
             continue
         _set_failed(
             job,

@@ -4,6 +4,7 @@ no names, no credentials. Prompts are never logged, stored or published."""
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 from typing import Any
 
 from app.domain.context import TrainingContext
@@ -22,7 +23,9 @@ Hard rules (the plan is rejected if any is broken):
 - Schedule only between plan_start_date and race_date (inclusive). Nothing after race day.
 - Exactly one workout of type "race" on race_date, with the race distance.
 - At most one workout per date.
-- Runs only on the listed training days and never inside unavailability periods.
+- Runs only on the dates listed in each week's run_dates (these already exclude
+  non-training days and unavailability), plus the race on race_date. Other dates: no workout
+  or a rest day.
 - No more runs per week (Monday to Sunday) than runs_per_week; the race counts as a run.
 - At most one "long" run per week. Never two demanding sessions (long, tempo, intervals, race)
   on consecutive days.
@@ -50,6 +53,19 @@ Coaching guidance:
 """
 
 
+def run_dates(context: TrainingContext, first: date, last: date) -> list[str]:
+    """Dates in [first, last] on which a run may be scheduled, e.g. "2027-01-12 (Tuesday)"."""
+    allowed = set(context.preferences.training_days)
+    result = []
+    day = first
+    while day <= last:
+        unavailable = any(p.start_date <= day <= p.end_date for p in context.unavailability)
+        if day < context.race.race_date and day.isoweekday() in allowed and not unavailable:
+            result.append(f"{day.isoformat()} ({WEEKDAYS[day.isoweekday() - 1]})")
+        day += timedelta(days=1)
+    return result
+
+
 def context_payload(context: TrainingContext, rules: Rules) -> dict[str, Any]:
     race = context.race
     history = context.history
@@ -64,7 +80,13 @@ def context_payload(context: TrainingContext, rules: Rules) -> dict[str, Any]:
         "target_pace_s_per_km": round(race.target_time_s / (race.distance_m / 1000), 1),
         "preparation_weeks": len(weeks),
         "weeks": [
-            {"week_number": n, "first_day": first.isoformat(), "last_day": last.isoformat()}
+            {
+                "week_number": n,
+                "first_day": first.isoformat(),
+                "last_day": last.isoformat(),
+                # Spelled out so the model never has to work out weekdays from dates itself.
+                "run_dates": run_dates(context, first, last),
+            }
             for n, first, last in weeks
         ],
         "experience": context.experience.value,
@@ -117,15 +139,21 @@ def initial_messages(context: TrainingContext, rules: Rules) -> list[Message]:
     ]
 
 
-def repair_messages(previous: list[Message], output: str, problems: list[str]) -> list[Message]:
-    """Ask for a corrected plan: the previous answer plus the validator's findings."""
+def repair_messages(initial: list[Message], problems: list[str]) -> list[Message]:
+    """Ask again, telling the model what was wrong with its previous plan.
+
+    The previous answer is deliberately NOT sent back: it is as long as the prompt itself, and
+    resending it roughly doubles every repair request (and grows with each repair). With the
+    token-per-minute limits of hosted models (e.g. 8000 TPM on Groq's free tier) that makes the
+    repair request fail. The rules are in the prompt; the list of violations is enough feedback.
+    """
     listed = "\n".join(f"- {problem}" for problem in problems[:40])
     return [
-        *previous,
-        Message("assistant", output[:60000]),
+        *initial,
         Message(
             "user",
-            "The plan was rejected by validation. Fix every problem below and return the "
-            f"complete corrected plan as JSON:\n{listed}",
+            "A previous plan for exactly this request was rejected by validation because of "
+            "the problems below. Write a new complete plan as JSON that follows every hard "
+            f"rule and avoids all of these problems:\n{listed}",
         ),
     ]

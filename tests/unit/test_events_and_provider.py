@@ -251,7 +251,7 @@ def test_request_follows_the_documented_structured_output_contract() -> None:
             False,
             True,
         ),
-        (completion("{", finish="length"), "output_truncated", False, True),
+        (completion("{", finish="length"), "output_truncated", False, False),
         (httpx.Response(200, json={"unexpected": True}), "provider_response_error", True, False),
     ],
 )
@@ -279,3 +279,17 @@ def test_timeouts_are_transient_and_never_leak_the_key() -> None:
         provider.generate(request())
     assert error.value.code == "provider_timeout" and error.value.transient
     assert "test-key-123" not in repr(provider)
+
+
+def test_provider_explanations_are_kept_without_account_ids() -> None:
+    body = {
+        "error": {
+            "message": "Request too large for model in organization `org_01abcXYZ` on "
+            "tokens per minute (TPM): Limit 8000, Requested 9500."
+        }
+    }
+    with pytest.raises(ProviderError) as error:
+        make_provider(lambda _r: httpx.Response(413, json=body)).generate(request())
+    assert error.value.code == "request_too_large" and not error.value.transient
+    assert "Limit 8000, Requested 9500" in error.value.message
+    assert "org_01abcXYZ" not in error.value.message

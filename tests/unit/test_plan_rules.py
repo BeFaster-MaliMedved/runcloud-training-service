@@ -23,7 +23,7 @@ from app.domain.races import ExperienceLevel
 from app.domain.validation import Rules, validate_plan
 from app.providers.base import GenerationRequest
 from app.providers.mock import MockProvider, build_proposal
-from app.providers.prompts import context_payload, initial_messages
+from app.providers.prompts import context_payload, initial_messages, run_dates
 
 TODAY = date(2026, 12, 10)
 
@@ -432,3 +432,17 @@ def test_constraints_round_trip() -> None:
         PlanConstraints.model_validate(ctx.constraints().model_dump(mode="json"))
         == ctx.constraints()
     )
+
+
+def test_prompt_lists_the_allowed_run_dates_with_weekdays() -> None:
+    blocked = Unavailability(start_date=date(2026, 12, 17), end_date=date(2026, 12, 17))
+    ctx, _ = context(unavailability=[blocked])
+    assert ctx is not None
+    # Week of Mon 14 Dec 2026; training days Tue, Thu, Sat, Sun; Thursday 17th unavailable.
+    assert run_dates(ctx, date(2026, 12, 14), date(2026, 12, 20)) == [
+        "2026-12-15 (Tuesday)",
+        "2026-12-19 (Saturday)",
+        "2026-12-20 (Sunday)",
+    ]
+    weeks = context_payload(ctx, Rules())["weeks"]
+    assert all(entry["run_dates"] for entry in weeks[:-1])

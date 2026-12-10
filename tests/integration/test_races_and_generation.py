@@ -316,8 +316,12 @@ def test_invalid_llm_json_is_repaired_with_the_validation_feedback(
     assert run_jobs(app, provider) == ["completed"]
     job = _job(api, user, job_id)
     assert [a["outcome"] for a in job["attempt_log"]] == ["invalid", "valid"]
-    repair = provider.requests[1].messages
-    assert repair[-2].role == "assistant" and "not valid JSON" in repair[-1].content
+    first, repair = provider.requests[0].messages, provider.requests[1].messages
+    # The original prompt plus the validator's feedback; the rejected answer is not resent, so
+    # repair requests stay as small as the first one (provider token-per-minute limits).
+    assert repair[:-1] == first and "not valid JSON" in repair[-1].content
+    assert all(m.role != "assistant" for m in repair)
+    assert "this is not json" not in " ".join(m.content for m in repair)
 
 
 def _with(request: GenerationRequest, change) -> str:  # type: ignore[no-untyped-def]

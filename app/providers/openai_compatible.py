@@ -22,6 +22,7 @@ the job, which retries with backoff.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import httpx
@@ -113,11 +114,13 @@ class OpenAICompatibleProvider:
                 transient=True,
             ) from None
         if finish_reason == "length":
+            # Not repairable: asking again with the same limit is cut off again.
             raise ProviderError(
                 "output_truncated",
-                "The model's answer was cut off at the output limit (LLM_MAX_OUTPUT_TOKENS).",
+                "The model's answer was cut off at the output limit: raise LLM_MAX_OUTPUT_TOKENS "
+                "(the provider account's tokens-per-minute limit may also need raising) or "
+                "choose a shorter plan.",
                 transient=False,
-                invalid_output=True,
             )
         if not isinstance(text, str) or not text.strip():
             raise ProviderError(
@@ -142,9 +145,13 @@ class OpenAICompatibleProvider:
     def _error(self, response: httpx.Response) -> ProviderError:
         status = response.status_code
         try:
-            detail = str(response.json().get("error", {}).get("message", ""))[:300]
+            detail = str(response.json().get("error", {}).get("message", ""))
         except (ValueError, AttributeError):
             detail = ""
+        # Keep the provider's explanation (it is what makes 413/429 diagnosable), minus account
+        # identifiers; it never contains our key. Bounded length.
+        detail = re.sub(r"org_[A-Za-z0-9]+", "org_…", detail)[:300]
+        suffix = f" Provider says: {detail}" if detail else ""
         if status in (401, 403):
             return ProviderError(
                 "provider_auth",
@@ -158,8 +165,13 @@ class OpenAICompatibleProvider:
                 transient=False,
             )
         if status == 413:
+            # Groq also uses 413 when one request is estimated to need more tokens than the
+            # account's tokens-per-minute limit allows; waiting does not help then.
             return ProviderError(
-                "request_too_large", "The request is too large for the model.", transient=False
+                "request_too_large",
+                "The request is too large for the model or for the provider account's "
+                f"tokens-per-minute limit.{suffix}",
+                transient=False,
             )
         if status == 429 or status == 498:
             retry_after = None
@@ -169,7 +181,7 @@ class OpenAICompatibleProvider:
                 retry_after = None
             return ProviderError(
                 "rate_limited",
-                "The LLM provider's rate limit was reached.",
+                f"The LLM provider's rate limit was reached.{suffix}",
                 transient=True,
                 retry_after=retry_after,
             )

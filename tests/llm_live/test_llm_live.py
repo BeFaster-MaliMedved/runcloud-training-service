@@ -25,7 +25,7 @@ from app.domain.context import ActivityRecord, Preferences, build_context
 from app.domain.plan import RaceSnapshot
 from app.domain.proposal import PROPOSAL_JSON_SCHEMA
 from app.domain.validation import Rules
-from app.providers.base import GenerationRequest
+from app.providers.base import GenerationRequest, ProviderError
 from app.providers.openai_compatible import OpenAICompatibleProvider
 from app.providers.prompts import initial_messages, repair_messages
 from app.services.generation import evaluate
@@ -75,17 +75,31 @@ def test_real_provider_generates_a_valid_plan() -> None:
             model=os.environ.get("LLM_MODEL", "openai/gpt-oss-120b"),
             http=http,
             timeout_seconds=float(os.environ.get("LLM_TIMEOUT_SECONDS", "180")),
-            max_output_tokens=int(os.environ.get("LLM_MAX_OUTPUT_TOKENS", "32000")),
+            max_output_tokens=int(os.environ.get("LLM_MAX_OUTPUT_TOKENS", "12000")),
             temperature=0.2,
             reasoning_effort=os.environ.get("LLM_REASONING_EFFORT", "low"),
         )
-        messages = initial_messages(context, rules)
+        initial = initial_messages(context, rules)
+        messages = initial
         repairs = int(os.environ.get("GENERATION_REPAIR_ATTEMPTS", "2"))
         for attempt in range(repairs + 1):
             started = time.monotonic()
-            result = provider.generate(
-                GenerationRequest(context=context, messages=messages, schema=PROPOSAL_JSON_SCHEMA)
-            )
+            result = None
+            for _ in range(4):  # like the worker: wait out rate limits (free tiers are small)
+                try:
+                    result = provider.generate(
+                        GenerationRequest(
+                            context=context, messages=messages, schema=PROPOSAL_JSON_SCHEMA
+                        )
+                    )
+                    break
+                except ProviderError as error:
+                    if not error.transient:
+                        raise
+                    wait = min(error.retry_after or 30, 90)
+                    print(f"\n{error.code}: waiting {wait:g} s")
+                    time.sleep(wait)
+            assert result is not None, "provider kept failing transiently"
             content, errors, warnings = evaluate(result.text, context, uuid.uuid4(), rules)
             print(
                 f"\nLLM live attempt {attempt + 1}: model={result.model} "
@@ -100,5 +114,7 @@ def test_real_provider_generates_a_valid_plan() -> None:
                     f"{sum(w.distance_m or 0 for w in runs) / 1000:.0f} km"
                 )
                 return
-            messages = repair_messages(messages, result.text, [e.message for e in errors])
+            for error in errors[:8]:
+                print(f"  {error.code}: {error.message[:220]}")
+            messages = repair_messages(initial, [e.message for e in errors])
     pytest.fail("The real model did not produce a valid plan within the repair attempts")

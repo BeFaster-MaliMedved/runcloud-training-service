@@ -6,7 +6,7 @@ Race goals, AI-generated training plans, workout calendar, plan versions (event 
 > **Status: Milestone 4 (training plans).** Race goals, asynchronous AI plan generation (mock and
 > OpenAI-compatible providers), validation, draft preview and acceptance, an event-sourced plan
 > with CQRS projections, calendar, workout editing, version history and restore, and matching of
-> completed activities from Kafka. Real-LLM status: see
+> completed activities from Kafka. Real LLM: verified live against Groq on 2026-12-10, see
 > [docs/integrations/llm-provider.md](https://github.com/BeFaster-MaliMedved/runcloud-infrastructure/blob/main/docs/integrations/llm-provider.md).
 
 Design: [training-plan-service.md](https://github.com/BeFaster-MaliMedved/runcloud-infrastructure/blob/main/docs/architecture/training-plan-service.md) ·
@@ -124,7 +124,7 @@ values stop the service at startup with a message naming each variable.
 | `LLM_PROVIDER` | no | `mock` | `mock` (deterministic, free) or `openai_compatible` |
 | `LLM_BASE_URL`, `LLM_MODEL` | no | Groq, `openai/gpt-oss-120b` | OpenAI-compatible endpoint and model |
 | `LLM_API_KEY` | with a real provider | – | **Never commit it** |
-| `LLM_TIMEOUT_SECONDS`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_REASONING_EFFORT`, `LLM_MAX_CONCURRENT` | no | `120`, `32000`, `low`, `2` | Provider call limits |
+| `LLM_TIMEOUT_SECONDS`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_REASONING_EFFORT`, `LLM_MAX_CONCURRENT` | no | `120`, `12000`, `low`, `2` | Provider call limits |
 | `GENERATION_*`, `DRAFT_MAX_AGE_HOURS`, `MAX_PLAN_WEEKS` | no | see `app/core/config.py` | Attempts, repairs, rate limits, leases |
 | `MAX_WEEKLY_INCREASE_PCT`, `MAX_WEEKLY_INCREASE_KM`, `MAX_LONG_RUN_STEP_KM` | no | `15`, `6`, `3.5` | Plan safety rules |
 | `RUN_MIGRATIONS` | no | `false` | Container only: run `alembic upgrade head` before starting |

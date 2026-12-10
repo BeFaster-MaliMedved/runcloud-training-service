@@ -67,7 +67,7 @@ class Settings(BaseSettings):
     llm_model: str = "openai/gpt-oss-120b"
     llm_api_key: SecretStr | None = Field(default=None, description="Never commit it.")
     llm_timeout_seconds: float = Field(default=120, gt=0, le=600)
-    llm_max_output_tokens: int = Field(default=32000, ge=1000, le=131072)
+    llm_max_output_tokens: int = Field(default=12000, ge=1000, le=131072)
     llm_temperature: float = Field(default=0.2, ge=0, le=2)
     llm_reasoning_effort: Literal["", "low", "medium", "high"] = "low"
     llm_strict_schema: bool = True
