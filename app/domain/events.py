@@ -81,6 +81,20 @@ class PlanRestored(_Payload):
     removed_workout_ids: tuple[uuid.UUID, ...] = ()
 
 
+class PlanProposalApplied(_Payload):
+    """An AI Coach proposal the user approved, applied as one change (one new version)."""
+
+    proposal_id: uuid.UUID
+    origin: Literal["ai_coach"] = "ai_coach"
+    conversation_id: uuid.UUID | None = None
+    source_message_id: uuid.UUID | None = None
+    approved_at: datetime
+    previous_version: int
+    operations: tuple[dict[str, Any], ...]
+    upserted: tuple[Workout, ...] = ()
+    removed_workout_ids: tuple[uuid.UUID, ...] = ()
+
+
 class WorkoutAdded(_Payload):
     workout: Workout
 
@@ -133,6 +147,7 @@ PAYLOADS: dict[str, type[_Payload]] = {
     "plan.archived": PlanArchived,
     "plan.completed": PlanCompleted,
     "plan.restored": PlanRestored,
+    "plan.proposal_applied": PlanProposalApplied,
     "workout.added": WorkoutAdded,
     "workout.updated": WorkoutUpdated,
     "workout.rescheduled": WorkoutRescheduled,
@@ -249,6 +264,14 @@ def apply(
         status = PlanStatus.COMPLETED
     elif isinstance(payload, PlanRestored):
         workouts = {w.id: w for w in payload.workouts}
+    elif isinstance(payload, PlanProposalApplied):
+        if status != PlanStatus.ACTIVE:
+            raise InvalidEvent("Proposals can only be applied to the active plan.")
+        for workout_id in payload.removed_workout_ids:
+            _workout(current, workout_id, event_type)
+            del workouts[workout_id]
+        for workout in payload.upserted:
+            workouts[workout.id] = workout
     elif isinstance(payload, WorkoutAdded):
         if payload.workout.id in workouts:
             raise InvalidEvent(f"workout.added: workout {payload.workout.id} already exists.")

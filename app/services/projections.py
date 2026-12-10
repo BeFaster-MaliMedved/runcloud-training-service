@@ -61,6 +61,12 @@ def describe(event_type: str, payload: dict[str, Any]) -> str:
                 f"({len(payload.get('restored_workout_ids', []))} future workouts restored, "
                 f"{len(payload.get('preserved_workout_ids', []))} completed or past kept)"
             )
+        case "plan.proposal_applied":
+            count = len(payload.get("operations", []))
+            return (
+                f"AI Coach proposal applied ({count} change{'s' if count != 1 else ''}), "
+                "approved by you"
+            )
         case "workout.added":
             return f"Added {label(payload['workout'])}"
         case "workout.updated":
@@ -91,6 +97,7 @@ def changed_ids(payload: dict[str, Any]) -> list[str]:
             ids.append(str(payload[key]))
     if isinstance(payload.get("workout"), dict):
         ids.append(str(payload["workout"]["id"]))
+    ids.extend(str(w["id"]) for w in payload.get("upserted", []))
     for key in ("restored_workout_ids", "removed_workout_ids"):
         ids.extend(str(i) for i in payload.get(key, []))
     return ids

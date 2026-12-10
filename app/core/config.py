@@ -89,6 +89,12 @@ class Settings(BaseSettings):
     max_long_run_step_km: float = Field(default=3.5, ge=0.5, le=20)
 
     # Worker loop.
+    # Shared secret of the AI Coach Service for /internal/v1 (proposal validation/application).
+    # Unset: the internal endpoints answer 503. Kong never routes /internal paths.
+    internal_coach_token: SecretStr | None = Field(
+        default=None, min_length=32, description="Never commit it."
+    )
+
     worker_poll_seconds: float = Field(default=1.0, gt=0, le=60)
     outbox_batch_size: int = Field(default=100, ge=1, le=1000)
 

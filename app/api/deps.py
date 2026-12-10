@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import hmac
 from collections.abc import Iterator
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, Header, Request
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.core.errors import ServiceError
 from app.core.security import CurrentPrincipal
 from app.services.clients import ServiceClients
 
@@ -39,6 +41,25 @@ def user_key(principal: CurrentPrincipal) -> str:
 def bearer_token(request: Request, _principal: CurrentPrincipal) -> str:
     """The caller's validated access token, relayed to the User and Activity services."""
     return request.headers["authorization"].split(" ", 1)[1].strip()
+
+
+def require_coach_service(
+    request: Request, x_internal_token: Annotated[str | None, Header()] = None
+) -> None:
+    """Service-to-service authentication of the AI Coach Service on /internal routes.
+
+    Network location is not trusted: the shared secret must match. The user's own access token
+    must be sent as well (validated like any request), so the user is never taken on trust.
+    """
+    expected = request.app.state.settings.internal_coach_token
+    if expected is None:
+        raise ServiceError(
+            503, "Internal proposal endpoints are not configured.", code="not_configured"
+        )
+    if not x_internal_token or not hmac.compare_digest(
+        x_internal_token.encode(), expected.get_secret_value().encode()
+    ):
+        raise ServiceError(401, "A valid internal service token is required.")
 
 
 DbSession = Annotated[Session, Depends(get_session)]

@@ -385,6 +385,19 @@ class MatchDecision(Base):
 
 
 # ----------------------------------------------------------------------- Kafka consumption
+class AppliedProposal(Base):
+    """AI Coach proposals already applied: makes applying idempotent per proposal id."""
+
+    __tablename__ = "applied_proposals"
+
+    proposal_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    user_key: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
+    plan_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    base_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    applied_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    applied_at: Mapped[datetime] = _now_column()
+
+
 class ProcessedMessage(Base):
     __tablename__ = "processed_messages"
 

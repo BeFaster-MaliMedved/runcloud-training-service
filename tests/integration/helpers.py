@@ -33,7 +33,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 TABLES = (
     "outbox_events, plan_version_view, workout_view, plan_view, match_decisions, "
     "activity_matches, activity_facts, processed_messages, failed_messages, plan_drafts, "
-    "generation_jobs, race_goals"
+    "generation_jobs, race_goals, applied_proposals"
 )
 Headers = Callable[..., dict[str, str]]
 
@@ -105,6 +105,9 @@ def run_record(local_date: date, distance_m: float, duration_s: float) -> dict[s
     }
 
 
+COACH_TOKEN = "test-coach-internal-token-0123456789abcdef"
+
+
 @pytest.fixture(scope="session")
 def database_url() -> str:
     url = os.environ.get("TEST_DATABASE_URL")
@@ -132,6 +135,7 @@ def app(
         database_url=database_url,
         generation_min_interval_seconds=0,
         generation_retry_base_seconds=1,
+        internal_coach_token=COACH_TOKEN,
     )
     application = create_app(
         settings, auth_transport=idp.transport(), services_transport=httpx.MockTransport(services)

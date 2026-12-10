@@ -13,6 +13,7 @@ from app.domain.events import (
     InvalidEvent,
     PlanActivated,
     PlanCreated,
+    PlanProposalApplied,
     RecordedEvent,
     WorkoutRemoved,
     WorkoutRescheduled,
@@ -101,6 +102,46 @@ def test_replay_folds_events_deterministically() -> None:
     assert first == second
     assert first.version == 3 and first.status == "active"
     assert first.workouts[W1.id].date == date(2026, 12, 13)
+
+
+def _applied(**extra) -> PlanProposalApplied:  # type: ignore[no-untyped-def]
+    moved = W1.model_copy(update={"date": W1.date + timedelta(days=2)})
+    values = {
+        "proposal_id": uuid.uuid4(),
+        "conversation_id": uuid.uuid4(),
+        "approved_at": NOW,
+        "previous_version": 2,
+        "operations": ({"op": "reschedule", "workout_id": str(W1.id)},),
+        "upserted": (moved,),
+    }
+    values.update(extra)
+    return PlanProposalApplied(**values)
+
+
+def test_applied_proposals_replay_as_one_version() -> None:
+    events = [
+        record(1, "plan.created", created()),
+        record(2, "plan.activated", PlanActivated()),
+        record(3, "plan.proposal_applied", _applied()),
+    ]
+    state = replay(events)
+    assert state.version == 3 and state.workouts[W1.id].date == W1.date + timedelta(days=2)
+    removed = replay(
+        [
+            *events[:2],
+            record(3, "plan.proposal_applied", _applied(upserted=(), removed_workout_ids=(W1.id,))),
+        ]
+    )
+    assert W1.id not in removed.workouts
+    with pytest.raises(InvalidEvent, match="active plan"):
+        replay([events[0], record(2, "plan.proposal_applied", _applied())])
+    with pytest.raises(InvalidEvent, match="not in the plan"):
+        replay(
+            [
+                *events[:2],
+                record(3, "plan.proposal_applied", _applied(removed_workout_ids=(uuid.uuid4(),))),
+            ]
+        )
 
 
 @pytest.mark.parametrize(

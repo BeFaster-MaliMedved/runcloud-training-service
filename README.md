@@ -8,6 +8,11 @@ Race goals, AI-generated training plans, workout calendar, plan versions (event 
 > with CQRS projections, calendar, workout editing, version history and restore, and matching of
 > completed activities from Kafka. Real LLM: verified live against Groq on 2026-12-10, see
 > [docs/integrations/llm-provider.md](https://github.com/BeFaster-MaliMedved/runcloud-infrastructure/blob/main/docs/integrations/llm-provider.md).
+>
+> **Milestone 5:** this service is the sole authority for AI Coach plan changes. Internal, versioned
+> endpoints validate and apply structured proposals (idempotent per proposal id, stale-safe on
+> `base_version`); an applied proposal is one `plan.proposal_applied` event and one plan version,
+> undoable with restore. See [plan-change-workflow.md](https://github.com/BeFaster-MaliMedved/runcloud-infrastructure/blob/main/docs/architecture/plan-change-workflow.md).
 
 Design: [training-plan-service.md](https://github.com/BeFaster-MaliMedved/runcloud-infrastructure/blob/main/docs/architecture/training-plan-service.md) ·
 [event-sourcing-cqrs.md](https://github.com/BeFaster-MaliMedved/runcloud-infrastructure/blob/main/docs/architecture/event-sourcing-cqrs.md) ·
@@ -44,6 +49,13 @@ Python 3.12 · FastAPI · Uvicorn · Pydantic v2 · SQLAlchemy 2 · Alembic · p
 | POST | `/v1/plans/{id}/restore` | Restore an earlier version's future schedule as a new version |
 | GET | `/v1/matches?status=` | Matching state of activities (suggestions to review) |
 | POST | `/v1/matches/{activity_id}/confirm`, `/reject` | Decide a suggested match / undo a wrong one |
+| POST | `/internal/v1/proposals/validate` | **Internal (AI Coach only).** Validate a structured proposal; before/after preview, errors, warnings |
+| POST | `/internal/v1/proposals/apply` | **Internal.** Apply an approved proposal (idempotent per `proposal_id`; `409 stale_proposal`) |
+| GET | `/internal/v1/proposals/{proposal_id}` | **Internal.** Was this proposal applied, and as which version? |
+
+Internal endpoints need both the user's token (relayed by the coach) and the `X-Internal-Token`
+shared secret; they answer `503 not_configured` when `INTERNAL_COACH_TOKEN` is unset, and the
+gateway does not route `/api/*/internal` from outside.
 
 Every endpoint except `/`, `/health/*` and the docs needs a token. Commands that change a plan take
 `expected_version` (optimistic concurrency; `409 version_conflict` if the plan changed) and accept
@@ -127,6 +139,7 @@ values stop the service at startup with a message naming each variable.
 | `LLM_TIMEOUT_SECONDS`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_REASONING_EFFORT`, `LLM_MAX_CONCURRENT` | no | `120`, `12000`, `low`, `2` | Provider call limits |
 | `GENERATION_*`, `DRAFT_MAX_AGE_HOURS`, `MAX_PLAN_WEEKS` | no | see `app/core/config.py` | Attempts, repairs, rate limits, leases |
 | `MAX_WEEKLY_INCREASE_PCT`, `MAX_WEEKLY_INCREASE_KM`, `MAX_LONG_RUN_STEP_KM` | no | `15`, `6`, `3.5` | Plan safety rules |
+| `INTERNAL_COACH_TOKEN` | for the AI Coach | – | Shared secret (≥ 32 chars) the AI Coach Service sends as `X-Internal-Token`. **Never commit it** |
 | `RUN_MIGRATIONS` | no | `false` | Container only: run `alembic upgrade head` before starting |
 
 ## Development
