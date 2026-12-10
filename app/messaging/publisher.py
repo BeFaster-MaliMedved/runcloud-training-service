@@ -94,11 +94,13 @@ def publish_pending(
 
         outcome: dict[str, str | None] = {}
 
-        def delivered(error: Any, message: Any) -> None:
-            event_id = (
-                dict(message.headers() or []).get("event_id", b"").decode() if message else ""
-            )
-            outcome[event_id] = str(error) if error is not None else None
+        def delivered(event_id: str) -> Callable[[Any, Any], None]:
+            # Bound to the row: librdkafka delivery reports do not carry the message headers,
+            # so the event id must not be read back from the reported message.
+            def report(error: Any, _message: Any) -> None:
+                outcome[event_id] = str(error) if error is not None else None
+
+            return report
 
         for row in rows:
             producer.produce(
@@ -111,7 +113,7 @@ def publish_pending(
                     ("event_type", row.event_type.encode()),
                     ("schema_version", str(row.schema_version).encode()),
                 ],
-                on_delivery=delivered,
+                on_delivery=delivered(str(row.id)),
             )
         producer.flush(flush_timeout)
 

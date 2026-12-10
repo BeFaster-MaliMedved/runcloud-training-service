@@ -106,6 +106,7 @@ def run_record(local_date: date, distance_m: float, duration_s: float) -> dict[s
 
 
 COACH_TOKEN = "test-coach-internal-token-0123456789abcdef"
+PROGRESS_TOKEN = "test-progress-internal-token-0123456789ab"
 
 
 @pytest.fixture(scope="session")
@@ -136,6 +137,7 @@ def app(
         generation_min_interval_seconds=0,
         generation_retry_base_seconds=1,
         internal_coach_token=COACH_TOKEN,
+        internal_progress_token=PROGRESS_TOKEN,
     )
     application = create_app(
         settings, auth_transport=idp.transport(), services_transport=httpx.MockTransport(services)
@@ -279,7 +281,8 @@ class FakeProducer:
         self._pending: list[tuple[Any, Any]] = []
 
     def produce(self, topic, value, key, headers, on_delivery) -> None:  # type: ignore[no-untyped-def]
-        message = _Message(topic, value, key, headers)
+        # Like librdkafka: a delivery report does not carry the message headers.
+        message = _Message(topic, value, key, None)  # type: ignore[arg-type]
         self._pending.append((on_delivery, message))
 
     def flush(self, timeout: float) -> int:
