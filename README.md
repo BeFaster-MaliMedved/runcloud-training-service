@@ -3,12 +3,20 @@
 The **Training Plan Service** of [RunCloud – AI Running Coach](https://github.com/BeFaster-MaliMedved/runcloud-infrastructure):
 Race goals, AI-generated training plans, workout calendar, plan versions (event sourcing and CQRS) and validation of proposed changes.
 
-> **Status: Milestone 2 (authentication).** The service starts, exposes health and OpenAPI endpoints,
-> and owns its own database schema. Business functionality arrives in later milestones.
+> **Status: Milestone 4 (training plans).** Race goals, asynchronous AI plan generation (mock and
+> OpenAI-compatible providers), validation, draft preview and acceptance, an event-sourced plan
+> with CQRS projections, calendar, workout editing, version history and restore, and matching of
+> completed activities from Kafka. Real-LLM status: see
+> [docs/integrations/llm-provider.md](https://github.com/BeFaster-MaliMedved/runcloud-infrastructure/blob/main/docs/integrations/llm-provider.md).
+
+Design: [training-plan-service.md](https://github.com/BeFaster-MaliMedved/runcloud-infrastructure/blob/main/docs/architecture/training-plan-service.md) ·
+[event-sourcing-cqrs.md](https://github.com/BeFaster-MaliMedved/runcloud-infrastructure/blob/main/docs/architecture/event-sourcing-cqrs.md) ·
+API: [training-plan-service.md](https://github.com/BeFaster-MaliMedved/runcloud-infrastructure/blob/main/docs/api/training-plan-service.md) ·
+Events: [training-plan-events.md](https://github.com/BeFaster-MaliMedved/runcloud-infrastructure/blob/main/docs/events/training-plan-events.md)
 
 ## Tech
 
-Python 3.12 · FastAPI · Uvicorn · Pydantic v2 · SQLAlchemy 2 · Alembic · psycopg 3 · pytest · httpx2 · Ruff · uv
+Python 3.12 · FastAPI · Uvicorn · Pydantic v2 · SQLAlchemy 2 · Alembic · psycopg 3 · httpx · confluent-kafka · pytest · Ruff · uv
 
 ## Endpoints
 
@@ -18,7 +26,28 @@ Python 3.12 · FastAPI · Uvicorn · Pydantic v2 · SQLAlchemy 2 · Alembic · p
 | GET | `/health/live` | Liveness: process is running (no dependency checks) |
 | GET | `/health/ready` | Readiness: `200` if PostgreSQL is reachable, otherwise `503` |
 | GET | `/docs` | OpenAPI UI (`/openapi.json` for the schema) |
-| GET | `/v1/auth/whoami` | **Authenticated.** The caller's identity as verified by this service |
+| GET | `/v1/auth/whoami` | The caller's identity as verified by this service |
+| GET, POST | `/v1/races` | Race goals (one active goal per user; `replace_active` to switch) |
+| GET | `/v1/races/active`, `/v1/races/{id}` | Active / one race goal |
+| PATCH | `/v1/races/{id}` | Change the active goal (earlier drafts become stale) |
+| POST | `/v1/plans/generate` | Start generation: `202` with a job (`Idempotency-Key` supported) |
+| GET, DELETE | `/v1/plans/jobs`, `/v1/plans/jobs/{id}` | Job status / cancel |
+| GET, DELETE | `/v1/plans/drafts`, `/v1/plans/drafts/{id}` | Preview / discard a draft |
+| POST | `/v1/plans/drafts/{id}/accept` | Accept a draft (atomic, idempotent; `replace_active_plan` to replace) |
+| GET | `/v1/plans`, `/v1/plans/active`, `/v1/plans/{id}` | Plans (active and history) |
+| GET | `/v1/plans/{id}/calendar?from=&to=` | Workouts in a range (≤ 62 days) with week totals |
+| GET, PATCH, DELETE | `/v1/plans/{id}/workouts/{workout_id}` | Read / edit / remove a future workout |
+| POST | `/v1/plans/{id}/workouts` | Add a workout |
+| POST | `/v1/plans/{id}/workouts/{workout_id}/complete` | Manual completion |
+| POST | `/v1/plans/{id}/archive` | End the plan |
+| GET | `/v1/plans/{id}/versions`, `/versions/{v}`, `/compare?from=&to=` | History and comparison |
+| POST | `/v1/plans/{id}/restore` | Restore an earlier version's future schedule as a new version |
+| GET | `/v1/matches?status=` | Matching state of activities (suggestions to review) |
+| POST | `/v1/matches/{activity_id}/confirm`, `/reject` | Decide a suggested match / undo a wrong one |
+
+Every endpoint except `/`, `/health/*` and the docs needs a token. Commands that change a plan take
+`expected_version` (optimistic concurrency; `409 version_conflict` if the plan changed) and accept
+`?dry_run=true` to return the validation result without saving.
 
 Through the Kong gateway, every path is prefixed with **`/api/training`**
 (e.g. `http://localhost:8000/api/training/health/ready`).
@@ -53,6 +82,25 @@ identity provider (`runcloud_auth.testing`) with in-memory keys; no Microsoft ac
 
 The service can only connect to its own database; no other service can connect to it.
 
+| Table | Purpose |
+|---|---|
+| `race_goals` | Race goals (partial unique index: one active per user) |
+| `generation_jobs`, `plan_drafts` | Asynchronous generation (leases, attempts, input snapshot) and drafts |
+| `plan_events` | **Event store** – append-only (a trigger rejects `UPDATE`/`DELETE`), unique `(plan, version)` |
+| `plan_view`, `workout_view`, `plan_version_view` | CQRS projections, written in the same transaction as the events |
+| `outbox_events` | Transactional outbox → Kafka |
+| `activity_facts`, `activity_matches`, `match_decisions` | Activities from Kafka and matching decisions |
+| `processed_messages`, `failed_messages` | Consumer idempotency and messages that could not be processed |
+
+Projections can always be rebuilt from the event store: `make rebuild-projections`
+(`make verify-projections` compares them with a fresh replay).
+
+## Worker
+
+`python -m app.worker` (`make worker`; the `training-worker` container in Compose) runs the
+generation jobs, consumes `runcloud.activities` (activity matching) and publishes the outbox to
+`runcloud.training-plans` and `runcloud.workouts`. Health check: `python -m app.worker --healthcheck`.
+
 ## Configuration
 
 Environment variables (or a `.env` file, see [`.env.example`](.env.example)). Missing or invalid
@@ -71,6 +119,14 @@ values stop the service at startup with a message naming each variable.
 | `AUTH_REQUIRED_SCOPES` | no | `RunCloud.Access` | Delegated scope(s) every authenticated request must carry |
 | `AUTH_JWKS_CACHE_SECONDS` | no | `3600` | Signing-key cache lifetime |
 | `AUTH_HTTP_TIMEOUT_SECONDS` | no | `5` | Timeout for metadata/JWKS requests |
+| `USER_SERVICE_URL`, `ACTIVITY_SERVICE_URL` | no | Compose names | Other services; called with the caller's own token |
+| `KAFKA_BOOTSTRAP_SERVERS` | worker | `localhost:9094` | Kafka brokers |
+| `LLM_PROVIDER` | no | `mock` | `mock` (deterministic, free) or `openai_compatible` |
+| `LLM_BASE_URL`, `LLM_MODEL` | no | Groq, `openai/gpt-oss-120b` | OpenAI-compatible endpoint and model |
+| `LLM_API_KEY` | with a real provider | – | **Never commit it** |
+| `LLM_TIMEOUT_SECONDS`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_REASONING_EFFORT`, `LLM_MAX_CONCURRENT` | no | `120`, `32000`, `low`, `2` | Provider call limits |
+| `GENERATION_*`, `DRAFT_MAX_AGE_HOURS`, `MAX_PLAN_WEEKS` | no | see `app/core/config.py` | Attempts, repairs, rate limits, leases |
+| `MAX_WEEKLY_INCREASE_PCT`, `MAX_WEEKLY_INCREASE_KM`, `MAX_LONG_RUN_STEP_KM` | no | `15`, `6`, `3.5` | Plan safety rules |
 | `RUN_MIGRATIONS` | no | `false` | Container only: run `alembic upgrade head` before starting |
 
 ## Development
@@ -82,6 +138,9 @@ make install        # uv sync --frozen
 make lint           # ruff check + format check
 make test           # unit tests; DB tests run when TEST_DATABASE_URL is set
 make run            # uvicorn with reload on http://localhost:8103 (needs DATABASE_URL)
+make worker         # background worker (needs Kafka for publishing/consuming)
+make rebuild-projections / make verify-projections
+make test-llm-live  # OPT-IN, costs tokens: RUNCLOUD_LLM_LIVE_TESTS=1 LLM_API_KEY=... (never in CI)
 make migrate        # alembic upgrade head
 make docker-build   # build the image
 ```
@@ -93,7 +152,8 @@ To run the database tests locally, start the stack with `make up-dev` in
 TEST_DATABASE_URL=postgresql+psycopg://training_app:<password from infrastructure .env>@localhost:5432/training_db make test
 ```
 
-The database tests downgrade and re-apply migrations, so use a development database only.
+The database tests downgrade and re-apply migrations and truncate the tables, so use a development
+database only. Routine tests use the mock provider and fakes for Kafka; they make no LLM calls.
 
 New migration: `uv run alembic revision -m "describe change"`.
 
