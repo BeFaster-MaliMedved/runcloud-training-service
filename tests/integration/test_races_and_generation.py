@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -221,7 +221,9 @@ def test_contradictory_or_impossible_settings_are_reported(
         data.unavailability = [
             {
                 "start_date": today().isoformat(),
-                "end_date": (today() + timedelta(days=40)).isoformat(),
+                # The whole preparation up to the day before the race (not a fixed number of
+                # days, which would leave training days free on some weekdays).
+                "end_date": (date.fromisoformat(race["race_date"]) - timedelta(days=1)).isoformat(),
             }
         ]
     response = api.post("/v1/plans/generate", json={}, headers=user.headers)

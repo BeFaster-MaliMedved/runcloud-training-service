@@ -53,6 +53,20 @@ def _free_day(plan: dict[str, Any], workouts: list[dict[str, Any]], near: str) -
     raise AssertionError("no free day")
 
 
+def _free_day_in_week(plan: dict[str, Any], workouts: list[dict[str, Any]], near: str) -> str:
+    """A free future day in the same ISO week as `near`: moving or adding a workout there does
+    not shift load between weeks, so the result does not depend on today's weekday."""
+    taken = {w["date"] for w in workouts}
+    race = date.fromisoformat(plan["race"]["race_date"])
+    anchor = date.fromisoformat(near)
+    monday = anchor - timedelta(days=anchor.weekday())
+    days = sorted((monday + timedelta(days=n) for n in range(7)), key=lambda d: abs(d - anchor))
+    for day in days:
+        if day.isoformat() not in taken and today() < day < race:
+            return day.isoformat()
+    raise AssertionError("no free day in that week")
+
+
 def _body(plan: dict[str, Any], operations: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
     return {
         "proposal_id": str(uuid.uuid4()),
@@ -354,8 +368,12 @@ def test_internal_endpoints_are_off_without_a_configured_secret(
 def test_apply_creates_one_event_and_a_new_version(api, app, make_user) -> None:
     user = make_user()
     plan, workouts = _setup(api, app, user)
-    first, second = _future(workouts, "easy")[:2]
-    target = _free_day(plan, workouts, first["date"])
+    # Load-neutral on any weekday: the reschedule stays in its week, and the added 3 km
+    # shakeout is offset by shortening `second` (same week) by 3 km.
+    candidates = [w for w in _future(workouts, "easy") if (w["distance_m"] or 0) >= 6000]
+    first, second = candidates[:2]
+    target = _free_day_in_week(plan, workouts, first["date"])
+    shakeout_day = _free_day_in_week(plan, [*workouts, {"date": target}], second["date"])
     body = _body(
         plan,
         [
@@ -363,12 +381,15 @@ def test_apply_creates_one_event_and_a_new_version(api, app, make_user) -> None:
             {
                 "op": "update",
                 "workout_id": second["id"],
-                "changes": {"description": "Keep it relaxed."},
+                "changes": {
+                    "description": "Keep it relaxed.",
+                    "distance_m": second["distance_m"] - 3000,
+                },
             },
             {
                 "op": "add",
                 "workout": {
-                    "date": _free_day(plan, workouts, second["date"]),
+                    "date": shakeout_day,
                     "type": "recovery",
                     "title": "Shakeout",
                     "distance_m": 3000,

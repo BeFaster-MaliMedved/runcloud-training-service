@@ -89,12 +89,22 @@ def test_exact_date_match_completes_the_workout(api: TestClient, app: FastAPI, m
 def test_ambiguous_matches_wait_for_the_user(api: TestClient, app: FastAPI, make_user) -> None:
     user = make_user()
     plan, workouts = _plan(api, app, user)
-    easy = _run(workouts)
     taken = {w["date"] for w in workouts}
+    # An easy run with a free neighbouring day inside the plan (runs before the plan start are
+    # not matched; which days are free depends on today's weekday).
+    start = date.fromisoformat(plan["start_date"])
+
+    def free_neighbours(workout: dict[str, Any]) -> list[date]:
+        day = date.fromisoformat(workout["date"])
+        return [
+            d
+            for d in (day - timedelta(days=1), day + timedelta(days=1))
+            if d.isoformat() not in taken and d >= start
+        ]
+
+    easy = next(w for w in workouts if w["type"] == "easy" and free_neighbours(w))
     day = date.fromisoformat(easy["date"])
-    free_neighbour = next(
-        d for d in (day - timedelta(days=1), day + timedelta(days=1)) if d.isoformat() not in taken
-    )
+    free_neighbour = free_neighbours(easy)[0]
     far_off, moved = uuid.uuid4(), uuid.uuid4()
     outcomes, _ = consume(
         app,
